@@ -19,7 +19,17 @@ function identifyProvider_(message) {
     return "ICICI";
   }
 
-  // Axis Bank transaction identification
+  //AXIS Bank Credit Card transaction identification
+  if (
+    /Axis Bank Credit Card Transaction/i.test(body) &&
+    /Transaction Amount\s*:/i.test(body) &&
+    /Merchant Name\s*:/i.test(body) &&
+    /Date\s*&\s*Time\s*:/i.test(body)
+  ) {
+    return "AXIS";
+  }
+
+  // Axis Bank UPI transaction identification
   if (
     /INR\s*[\d,]+(?:\.\d{1,2})?\s*was\s+debited/i.test(subject) ||
     (/axisbank/i.test(sender) &&
@@ -62,15 +72,17 @@ function parseTransaction_(message, provider) {
 
 function parseAxisEmail_(message) {
   const subject = message.getSubject() || "";
-  const body = message.getPlainBody() || "";
+  const body = (message.getPlainBody() || "").replace(/\u00a0/g, " ");
 
+  // 1. Extract amount
   let amountMatch = body.match(
-    /Amount\s+Debited\s*:\s*INR\s*([\d,]+(?:\.\d{1,2})?)/i
+    /(?:Amount\s+Debited|Transaction\s+Amount)\s*:\s*INR\s*([\d,]+(?:\.\d{1,2})?)/i
   );
 
+  // Subject fallback
   if (!amountMatch) {
     amountMatch = subject.match(
-      /INR\s*([\d,]+(?:\.\d{1,2})?)\s*was\s+debited/i
+      /INR\s*([\d,]+(?:\.\d{1,2})?)\s*(?:was\s+debited|spent\s+on\s+credit\s+card)/i
     );
   }
 
@@ -78,6 +90,7 @@ function parseAxisEmail_(message) {
 
   const amount = parseFloat(amountMatch[1].replace(/,/g, ""));
 
+  // 2. Extract transaction date
   const dateMatch = body.match(
     /Date\s*&\s*Time\s*:\s*(\d{2})-(\d{2})-(\d{2,4})/i
   );
@@ -85,30 +98,49 @@ function parseAxisEmail_(message) {
   if (!dateMatch) return null;
 
   let year = dateMatch[3];
-  if (year.length === 2) year = "20" + year;
+
+  if (year.length === 2) {
+    year = "20" + year;
+  }
 
   const transactionDate = year + "-" + dateMatch[2] + "-" + dateMatch[1];
 
-  const transactionInfoMatch = body.match(
-    /Transaction\s+Info\s*:\s*([^\r\n]+)/i
+  // 3. Extract merchant / transaction information
+  let merchantMatch = body.match(/Transaction\s+Info\s*:\s*([^\r\n]+)/i);
+
+  if (!merchantMatch) {
+    merchantMatch = body.match(/Merchant\s+Name\s*:\s*([^\r\n]+)/i);
+  }
+
+  if (!merchantMatch) return null;
+
+  const merchant = merchantMatch[1]
+    .replace(/^\s*\|\s*/, "")
+    .replace(/\|.*$/, "")
+    .trim();
+
+  if (!merchant) return null;
+
+  // 4. Extract card last four digits
+  const cardMatch = body.match(
+    /(?:Credit\s+Card\s+No\.?|Card\s+No\.?)\s*:\s*XX?(\d{4})/i
   );
 
-  if (!transactionInfoMatch) return null;
-
-  const merchant = transactionInfoMatch[1].trim().replace(/\|.*$/, "").trim();
-
+  // 5. Extract UPI transaction reference, if applicable
   const referenceMatch = merchant.match(/^UPI\/[^/]+\/([^/]+)\//);
 
+  // 6. Build transaction
   const transaction = {
     transactionDate: transactionDate,
     merchant: merchant,
     amount: amount,
-    cardLastFour: null,
+    cardLastFour: cardMatch ? cardMatch[1] : null,
     transactionReference: referenceMatch ? referenceMatch[1] : null,
     emailMessageId: message.getId()
   };
 
   transaction.provider = /^UPI\//i.test(merchant) ? "Phone" : "AXIS";
+
   transaction.emailMessageId = message.getId();
   transaction.source = "GMAIL";
 
@@ -644,4 +676,42 @@ function deleteAllTransactionLedgerProperties() {
   });
 
   Logger.log("Deleted ledger properties: " + deletedCount);
+}
+
+function findAxisMessageId() {
+  const threads = GmailApp.search(
+    'subject:"INR 1330 spent on credit card no. XX0611"'
+  );
+  let messageId;
+  threads.forEach((thread) => {
+    thread.getMessages().forEach((message) => {
+      Logger.log("Subject: " + message.getSubject());
+      Logger.log("Message ID: " + message.getId());
+      Logger.log("----------------------");
+      messageId = message.getId();
+    });
+  });
+  testAxisParser(messageId);
+}
+function testAxisParser(messageId) {
+  const threads = GmailApp.search(
+    'subject:"INR 1330 spent on credit card no. XX0611"'
+  );
+
+  for (const thread of threads) {
+    for (const message of thread.getMessages()) {
+      if (message.getId() === messageId) {
+        Logger.log("Provider: " + identifyProvider_(message));
+
+        Logger.log(
+          "Parsed transaction: " +
+            JSON.stringify(parseAxisEmail_(message), null, 2)
+        );
+
+        return;
+      }
+    }
+  }
+
+  Logger.log("Email not found");
 }
