@@ -70,6 +70,7 @@ public class FinancialTransactionService {
     lineItem.Source__c = normalizeProvider(request.provider);
     lineItem.Details__c = request.merchant.trim();
     lineItem.Expense__c = expenses[0].Id;
+    lineItem.Category__c = 'Other';
 
     if (!String.isBlank(request.emailMessageId)) {
       lineItem.Email_Message_Id__c = request.emailMessageId.trim();
