@@ -1,3 +1,4 @@
+/* Apex Utility Class */
 public with sharing class ApexUtilityClass {
   public ApexUtilityClass() {
   }
