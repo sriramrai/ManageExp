@@ -9,6 +9,7 @@ public with sharing class ApexUtilityClass {
 
   @AuraEnabled(cacheable=true)
   public static String getCurrentUserName() {
+    System.debug('Current User Name: ' + UserInfo.getFirstName());
     return UserInfo.getFirstName();
   }
 }
